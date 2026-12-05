@@ -1,0 +1,47 @@
+Start testing: Dec 05 11:36 PST
+----------------------------------------------------------
+1/2 Testing: phase1
+1/2 Test: phase1
+Command: "/Users/Nicholas.Cantrell/Workspace/amrof/build/tests/test_phase1"
+Directory: /Users/Nicholas.Cantrell/Workspace/amrof/build/tests
+"phase1" start time: Dec 05 11:36 PST
+Output:
+----------------------------------------------------------
+  box          V=8 F=6 B=0 NM=0 NMV=0 vol=24.00000 genus=0 shells=1
+  cylinder     V=66 F=96 B=0 NM=0 NMV=0 vol=6.24289 genus=0 shells=1
+  cone         V=34 F=64 B=0 NM=0 NMV=0 vol=2.08096 genus=0 shells=1
+  sphere       V=362 F=384 B=0 NM=0 NMV=0 vol=4.10132 genus=0 shells=1
+  torus        V=512 F=512 B=0 NM=0 NMV=0 vol=9.55620 genus=1 shells=1
+  pipe         V=128 F=128 B=0 NM=0 NMV=0 vol=46.82168 genus=1 shells=1
+  gear         V=192 F=284 B=0 NM=0 NMV=0 vol=358.53665 genus=0 shells=1
+  gear_bore    V=448 F=672 B=0 NM=0 NMV=0 vol=314.60881 genus=1 shells=1
+  revolve      V=50 F=72 B=0 NM=0 NMV=0 vol=0.77646 genus=0 shells=1
+  text3d       V=240 F=180 B=0 NM=0 NMV=0 vol=7.18848 genus=0 shells=30
+  pinch test: NMV=1
+OK: all phase-1 checks passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"phase1" end time: Dec 05 11:36 PST
+"phase1" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/2 Testing: phase2
+2/2 Test: phase2
+Command: "/Users/Nicholas.Cantrell/Workspace/amrof/build/tests/test_phase2"
+Directory: /Users/Nicholas.Cantrell/Workspace/amrof/build/tests
+"phase2" start time: Dec 05 11:36 PST
+Output:
+----------------------------------------------------------
+voxel_remesh: V=1214 F=1212 watertight=1 vol=3.9529
+OK: all phase-2 checks passed
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"phase2" end time: Dec 05 11:36 PST
+"phase2" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 05 11:36 PST
