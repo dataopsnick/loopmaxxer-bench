@@ -1,0 +1,8 @@
+{
+  "name": "AMROF - Blender in your Browser in <68 mb",
+  "description": "High-performance TypeScript + WebAssembly (.wasm) procedural 3D CAD studio with hardware-accelerated WebGL2 PBR rendering, localized CSG booleans, parametric pipeline DSL, 3D printing DFM analysis, and GLB/STL/OBJ/STEP/3MF/SVG export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
