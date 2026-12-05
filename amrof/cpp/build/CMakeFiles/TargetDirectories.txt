@@ -1,0 +1,13 @@
+/Users/Nicholas.Cantrell/Workspace/amrof/build/CMakeFiles/polyforge_core.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/CMakeFiles/polyforge_script.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/CMakeFiles/polyforge.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/CMakeFiles/polyforge-mcp.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/CMakeFiles/polyforge-httpd.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/CMakeFiles/test.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/CMakeFiles/edit_cache.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/CMakeFiles/rebuild_cache.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/tests/CMakeFiles/test_phase1.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/tests/CMakeFiles/test_phase2.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/tests/CMakeFiles/test.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/tests/CMakeFiles/edit_cache.dir
+/Users/Nicholas.Cantrell/Workspace/amrof/build/tests/CMakeFiles/rebuild_cache.dir

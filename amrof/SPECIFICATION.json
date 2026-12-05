@@ -1,0 +1,536 @@
+{
+  "ontology_metadata": {
+    "document_type": "Clean-Room Functional, Mathematical, and Systems Architecture Ontology",
+    "target_project_codename": "PolyForge3D",
+    "target_license": "MIT",
+    "target_language": "C++20 (ISO/IEC 14882:2020)",
+    "clean_room_compliance_rules": [
+      "STRICT TEAM ISOLATION: Engineers implementing PolyForge3D must only receive this JSON specification and must have zero access to any GPL-3.0 reference source files.",
+      "NO VERBATIM EXPRESSION: All CLI help screens, error diagnostics, MCP tool descriptions, and DSL help summaries must be authored from scratch using the redesigned schemas in Section 10.",
+      "INDEPENDENT POLICY WEIGHTS: Where the architecture uses tiny integer-quantized scoring models (glTF batching and UV chart splitting), engineers must either use the deterministic analytical formulas provided in Sections 6.9 and 6.10 or train fresh weights on newly generated procedural meshes.",
+      "UI/UX DIFFERENTIATION: Subcommand layouts, flag groupings, status headers, and SVG title-block visual styling are intentionally restructured in Section 10 to avoid look-and-feel or textual copyright overlap while preserving 100% functional capability."
+    ],
+    "build_and_toolchain_spec": {
+      "build_system": "CMake >= 3.24 with Ninja generator",
+      "compilers_supported": [
+        "Clang >= 16 (-O3 -flto=thin -fno-rtti)",
+        "GCC >= 12 (-O3 -flto -fno-rtti)",
+        "MSVC >= 19.36 (/O2 /GL /GR-)",
+        "Emscripten / Clang wasm32 (-Oz -flto -Wl,--no-entry -Wl,--strip-all)"
+      ],
+      "external_dependency_policy": {
+        "core_and_lang": "Zero mandatory external runtime dependencies (C++20 standard library only). Optional MIT-licensed nlohmann/json or yyjson for JSON serialization in CLI/MCP/Server targets.",
+        "forbidden_dependencies": [
+          "CGAL (GPL/LGPL)",
+          "OpenCASCADE (LGPL)",
+          "OpenVDB (too large; >50 MB)",
+          "Assimp (too large; custom minimal parsers required)",
+          "Any GPL/AGPL/LGPL statically linked library"
+        ]
+      },
+      "binary_size_and_latency_targets": {
+        "native_cli_binary_max_bytes": 2000000,
+        "wasm_module_max_bytes": 900000,
+        "cold_start_eval_and_glb_export_ms": 20.0,
+        "studio_512px_png_render_ms": 5.0
+      },
+      "module_directory_layout": {
+        "lib_polyforge_core": "include/polyforge/core/ and src/core/ (math, mesh, bvh, boolean, primitives, curves, ops, deform, remesh, uv, features, spatial, render, io, scene)",
+        "lib_polyforge_script": "include/polyforge/script/ and src/script/ (lexer, parser, macro expander, evaluator, grammar export)",
+        "bin_polyforge_cli": "apps/cli/ (command-line interface)",
+        "bin_polyforge_mcp": "apps/mcp/ (JSON-RPC 2.0 stdio agent server)",
+        "bin_polyforge_httpd": "apps/httpd/ (opt-in zero-dep multi-threaded HTTP/1.1 worker)",
+        "lib_polyforge_wasm": "apps/wasm/ (extern C linear-memory ABI for wasm32)",
+        "bin_polyforge_fab": "addons/fab/ (opt-in 3D printing DFM audit, orientation, heatmap, and slicer 3MF/STEP exporter)"
+      }
+    }
+  },
+  "coordinate_and_unit_ontology": {
+    "internal_frame": {
+      "handedness": "Right-handed",
+      "axes": {
+        "x": "+Right",
+        "y": "+Back / Depth",
+        "z": "+Up (elevation)"
+      },
+      "euler_rotation_convention": "Intrinsic/extrinsic XYZ applied in order: rotate_x(rx) -> rotate_y(ry) -> rotate_z(rz), i.e., p_out = Rz(rz) * Ry(ry) * Rx(rx) * p_in, angles in degrees.",
+      "polygon_winding": "Counter-clockwise (CCW) when viewed from outside the solid yields outward-pointing face normals; closed outer shells have positive signed volume, closed inner void cavities have negative signed volume."
+    },
+    "unit_system": {
+      "internal_storage": "Unitless IEEE-754 binary64 (double); 1.0 equals 1 active scene unit.",
+      "default_unit": "Meter (m)",
+      "supported_units": [
+        { "id": "Micrometer", "symbol": "um", "meters_per_unit": 1e-6, "threemf_unit": "micron", "step_si_prefix": ".MICRO." },
+        { "id": "Millimeter", "symbol": "mm", "meters_per_unit": 1e-3, "threemf_unit": "millimeter", "step_si_prefix": ".MILLI." },
+        { "id": "Centimeter", "symbol": "cm", "meters_per_unit": 1e-2, "threemf_unit": "centimeter", "step_si_prefix": ".CENTI." },
+        { "id": "Meter", "symbol": "m", "meters_per_unit": 1.0, "threemf_unit": "meter", "step_si_prefix": "$" },
+        { "id": "Inch", "symbol": "in", "meters_per_unit": 0.0254, "threemf_unit": "inch", "step_conversion_mm": 25.4 },
+        { "id": "Foot", "symbol": "ft", "meters_per_unit": 0.3048, "threemf_unit": "foot", "step_conversion_mm": 304.8 }
+      ],
+      "format_boundary_rules": {
+        "glb_export": "Multiply vertex positions and node translations by meters_per_unit; map Z-up (x, y, z) -> glTF Y-up (x, z, -y).",
+        "glb_import": "Map glTF Y-up (x, y, z) -> Z-up (x, -z, y); divide vertex positions by scene.meters_per_unit.",
+        "threemf_export": "Keep raw model coordinates; set XML <model unit='...'> attribute.",
+        "step_export": "Keep raw model coordinates; emit SI_UNIT or CONVERSION_BASED_UNIT; set uncertainty measure to (1e-6 / meters_per_unit).",
+        "stl_and_obj": "Keep raw model coordinates on both import and export (formats lack unit headers).",
+        "svg_blueprint": "Keep raw model coordinates for dimension callouts and append unit symbol."
+      }
+    }
+  },
+  "data_model_ontology": {
+    "custom_containers": {
+      "SmallVec<T, N>": {
+        "purpose": "Avoid heap allocations for polygon vertex rings (N=4), face tag lists (N=2), CSG clipped polygons (N=8), and BVH traversal stacks (N=64).",
+        "layout": "Tagged union or inline buffer alignas(T) unsigned char inline_storage[N * sizeof(T)] with uint32_t size and uint32_t capacity; spills to heap T* only when size > N."
+      }
+    },
+    "core_structs": {
+      "Vec3": {
+        "fields": "double x, y, z",
+        "methods": [
+          "dot(Vec3) -> double",
+          "cross(Vec3) -> Vec3",
+          "len_sq() -> double",
+          "len() -> double",
+          "normalized() -> Vec3 (returns ZERO if len <= 1e-15)",
+          "lerp(Vec3 b, double t) -> a + (b - a) * t",
+          "min(Vec3), max(Vec3), is_finite()",
+          "euler_xyz_deg_matrix(rx, ry, rz) -> double[3][3]",
+          "mul_mat3(double[3][3]) -> Vec3"
+        ]
+      },
+      "Aabb": {
+        "fields": "Vec3 min = {+INF, +INF, +INF}, max = {-INF, -INF, -INF}",
+        "methods": [
+          "include(Vec3 p)",
+          "is_valid() -> min.x <= max.x && min.y <= max.y && min.z <= max.z",
+          "size() -> is_valid() ? (max - min) : ZERO",
+          "center() -> is_valid() ? (min + max) * 0.5 : ZERO",
+          "overlaps(Aabb o, double eps) -> axis-wise min <= o.max + eps && max >= o.min - eps"
+        ]
+      },
+      "PbrMaterial": {
+        "fields": {
+          "name": "std::string (default 'default')",
+          "color_srgb": "float[4] (RGB in display sRGB [0,1], A in linear [0,1]; default [0.78, 0.80, 0.84, 1.0])",
+          "metallic": "float [0,1] (default 0.0)",
+          "roughness": "float [0,1] (default 0.55)",
+          "emissive_srgb": "float[3] (default [0,0,0])",
+          "emissive_strength": "float >= 0 (default 1.0)",
+          "transmission": "float [0,1] (default 0.0)",
+          "ior": "float [1,3] (default 1.5)",
+          "double_sided": "bool (default false)"
+        }
+      },
+      "Face": {
+        "fields": {
+          "verts": "SmallVec<uint32_t, 4> (CCW vertex indices into PolyMesh::verts)",
+          "lineage": "uint64_t (persistent topological provenance ID)",
+          "tags": "SmallVec<std::string, 2> (semantic labels e.g. 'top', 'bottom', 'side', 'bevel', 'hole')",
+          "op_id": "uint32_t (creating operation sequence number; temporarily reused as interned tag index during CSG)",
+          "mat_id": "uint16_t (index into PolyMesh::materials; default 0)",
+          "uvs": "std::vector<std::array<float, 2>> (empty or length == verts.size())"
+        }
+      },
+      "PolyMesh": {
+        "fields": {
+          "verts": "std::vector<Vec3>",
+          "faces": "std::vector<Face>",
+          "materials": "std::vector<PbrMaterial>",
+          "smooth_angle_deg": "std::optional<double> (default 35.0; nullopt means flat shading)",
+          "weighted_normals": "bool (default true)",
+          "next_lineage": "uint64_t (starts at 1)"
+        }
+      },
+      "Trs": {
+        "fields": {
+          "translation": "double[3] (default [0,0,0])",
+          "rotation": "double[4] (unit quaternion [x, y, z, w] with canonical hemisphere w >= 0; default [0,0,0,1])",
+          "scale": "double[3] (positive axes; default [1,1,1])"
+        }
+      },
+      "CachedPart": {
+        "purpose": "Immutable Copy-on-Write part wrapper enabling O(1) snapshots and zero-recomputation caching.",
+        "fields": {
+          "mesh": "std::shared_ptr<const PolyMesh>",
+          "invariants": "MeshInvariants (computed eagerly on insertion)",
+          "multi_shell_overlap": "mutable LazyOnce<OverlapStatus>",
+          "self_intersection": "mutable LazyOnce<OverlapStatus>",
+          "cad_features": "mutable LazyOnce<MeshFeatures>"
+        }
+      },
+      "Scene": {
+        "fields": {
+          "parts": "std::map<std::string, std::shared_ptr<const CachedPart>> (lexicographically ordered for deterministic exports)",
+          "part_groups": "std::map<std::string, std::string> (slash-delimited hierarchy path e.g. 'chassis/drive')",
+          "instances": "std::map<std::string, std::vector<SceneInstance>>",
+          "scalars": "std::map<std::string, double> (persistent across session evaluations)",
+          "last_modified": "std::optional<std::string>",
+          "snapshots": "std::map<std::string, SceneSnapshot> (FIFO/oldest-key bounded at 64)",
+          "undo_stack": "std::deque<SceneSnapshot> (bounded at 64)",
+          "assets": "std::map<std::string, std::vector<uint8_t>> (bounded at 32)",
+          "op_counter": "uint32_t",
+          "revision": "uint64_t (monotonic; incremented on state mutation, rollback, or undo)",
+          "last_rendered_rev": "std::optional<uint64_t>",
+          "last_exported_rev": "std::optional<uint64_t>",
+          "unit": "Unit",
+          "strict_manifold": "bool",
+          "allow_fs_import": "bool",
+          "fs_import_root": "std::optional<std::filesystem::path>",
+          "max_faces_per_part": "size_t (default 200000)",
+          "max_statements": "size_t (default 4096; 1024 in HTTP worker)"
+        }
+      }
+    }
+  },
+  "runtime_optimizations": [
+    {
+      "id": "OPT-01",
+      "name": "Zero-HashMap Packed-u64 Half-Edge Sort-Sweep",
+      "mechanism": "Instead of std::unordered_map<(u32,u32), ...> (which suffers from pointer chasing, heap allocations, and hash-seed non-determinism), pack directed/undirected edges into contiguous std::vector<uint64_t> keys: ((uint64_t)min(u,v) << 33) | ((uint64_t)max(u,v) << 1) | (u < v ? 0 : 1). Sort with std::sort and scan contiguous runs in a single linear pass to detect boundary edges (run!=2), non-manifold edges (run>2), inconsistent winding ((e0 ^ e1) != 1), Catmull-Clark edge points, and opposing triangle cancellations."
+    },
+    {
+      "id": "OPT-02",
+      "name": "O(V log V) X-Sorted Spatial Vertex Welding",
+      "mechanism": "Create std::vector<std::pair<double, uint32_t>> storing (verts[i].x, i), sort lexicographically by (x, y, z, i). Emit unique vertices in non-decreasing X order; for each candidate p, scan backwards in new_verts and break immediately as soon as (p.x - new_verts[k].x > tol). Uses zero hash buckets and guarantees bit-exact vertex indices across platforms."
+    },
+    {
+      "id": "OPT-03",
+      "name": "64-Byte Cache-Line Flat Binary BVH with Median Partitioning",
+      "mechanism": "Store BVH nodes in a single flat std::vector<BvhNode> where each node is 64 bytes (Aabb 48B + left_or_start 4B + right 4B + count 4B + pad 4B). Partition triangle indices in-place using std::nth_element along the longest centroid AABB axis (leaf threshold <= 8). Guarantees O(log N) tree depth even on adversarial 2^k skewed centroids, traversed iteratively with a fixed 64-entry stack array."
+    },
+    {
+      "id": "OPT-04",
+      "name": "Pre-Shifted Branchless Ray-AABB Slab Testing",
+      "mechanism": "In normalized CSG space (root AABB diagonal <= 10), ray directions are fixed positive-octant irrational vectors. Precompute inv_dir = 1.0 / ray_dir and pre-shift query origin p_lo = p + 1e-4, p_hi = p - 1e-4 outside the BVH loop so every node test is 6 multiplies + max/min with zero branches and zero per-node sqrt()."
+    },
+    {
+      "id": "OPT-05",
+      "name": "Localized Mesh-Arrangement CSG & Tag Interning",
+      "mechanism": "Triangles outside the opposing solid's root AABB bypass BVH/splitting completely. Overlapping triangles are clipped only against deduplicated local planes that pass Möller's 3D segment-overlap test. Face tag combinations are interned into a small table (<16 entries) and stashed in Face::op_id until post-simplification so zero std::string allocations occur during CSG."
+    },
+    {
+      "id": "OPT-06",
+      "name": "Dual-Thread Scoped Native Parallelism Threshold",
+      "mechanism": "On native multi-core builds, spawn a second worker thread for process_csg_side(B vs A) ONLY when (tris_a.size() + tris_b.size() >= 8000); below 8000 triangles, run single-threaded to avoid OS thread wake-up latency (~15-30 us)."
+    },
+    {
+      "id": "OPT-07",
+      "name": "Copy-on-Write Arc/shared_ptr Scene Transactions",
+      "mechanism": "Scene::parts maps names to std::shared_ptr<const CachedPart>. Taking an undo or named checkpoint copies only reference-counted pointers in O(P) time. Unchanged parts retain their lazily computed CAD features and self-intersection proofs across rollbacks."
+    },
+    {
+      "id": "OPT-08",
+      "name": "Thread-Local Framebuffer Pool & Convex Scanline Early-Exit",
+      "mechanism": "Software PNG rendering reuses a thread_local Framebuffer (RGB byte array + float Z-buffer initialized to sentinel 2.0f). Pineda half-space rasterization steps edge functions additively per pixel and breaks out of the scanline loop immediately upon exiting a triangle after having entered it (exploiting triangle convexity)."
+    },
+    {
+      "id": "OPT-09",
+      "name": "L1-Cache Streaming 2-Row PNG Encoder",
+      "mechanism": "Instead of allocating a full-image filtered buffer (786 KB for 512x512) and hash-chain tables, stream two scanlines (cur_row, prev_row, ~3 KB total, resident in L1 cache): apply PNG Sub-filter, accumulate 8x-unrolled Adler-32, and emit Fixed-Huffman RFC-1951 Deflate matches using 64-bit word XOR + ctz/clz for RLE (dist=1) and vertical repeat (dist=stride) in a single pass."
+    },
+    {
+      "id": "OPT-10",
+      "name": "Flat CSR Vertex-Star Pinch Detector",
+      "mechanism": "Detect non-manifold pinch vertices (two cones/cubes touching at one vertex) in O(V + F) without per-vertex vectors: count corners per vertex, prefix-sum into a flat CSR offset table, populate (prev_nbr, next_nbr) pairs, and run a tiny Union-Find over incident corners using a reusable O(V) scratch array reset only on touched neighbors."
+    },
+    {
+      "id": "OPT-11",
+      "name": "O(V) FNV-1a Signature + 4-Point Canonical TRS Recovery",
+      "mechanism": "Automatically deduplicate deep-transformed scene parts during glTF export: bucket meshes by (V, F, topology/UV FNV-1a hash, material hash), check pure translation in O(V), otherwise pick 4 greedy max-distance/area/volume vertices to invert basis A once per prototype and solve L = B * A^-1 in O(1) followed by O(V) exactness verification."
+    },
+    {
+      "id": "OPT-12",
+      "name": "Delta-First Agent Observation & Staleness Tracking",
+      "mechanism": "On incremental edits to scenes with >2 parts, collapse all unchanged healthy parts into a single summary line and emit render/export staleness warnings ONLY when revision > last_rendered_rev or last_exported_rev, cutting LLM context consumption by ~75%."
+    }
+  ],
+  "mathematical_and_geometric_algorithms": {
+    "1_mesh_topology_and_invariants": {
+      "origin_shifted_newell_normal": {
+        "why": "Prevents catastrophic floating-point cancellation when small faces sit at large world coordinates (e.g. 1e6).",
+        "formula": "Let o = verts[fv[0]]. For triangle (n==3): normalize((verts[fv[1]] - o) x (verts[fv[2]] - o)). For n > 3: sum over i=0..n-1 of a = verts[fv[i]] - o, b = verts[fv[(i+1)%n]] - o: norm.x += (a.y - b.y)*(a.z + b.z), norm.y += (a.z - b.z)*(a.x + b.x), norm.z += (a.x - b.x)*(a.y + b.y); return normalize(norm)."
+      },
+      "face_triangulation": {
+        "quad_rule": "Split along shorter 3D diagonal: if |v0 - v2|^2 <= |v1 - v3|^2 emit (v0,v1,v2),(v0,v2,v3) else (v1,v2,v3),(v1,v3,v0).",
+        "ngon_rule": "Project vertices onto orthonormal plane basis (u_axis, v_axis) perpendicular to face_normal; iteratively clip convex ears (cross2d > 1e-12) containing no other polygon vertex (guard = n^2 + 10; fan fallback if slightly non-planar)."
+      },
+      "corner_shading_normals": {
+        "algorithm": "If smooth_angle_deg is nullopt and no face is degenerate, return flat face normals. Otherwise, let cos_thresh = cos(radians(smooth_angle_deg)). At each corner (fi, vi), accumulate fn1 * weight over all faces nfi incident to vi where dot(fn0, fn1) >= cos_thresh - 1e-6, with weight = (weighted_normals ? max(face_area[nfi], 1e-12) : 1.0) * max(acos(clamp(dot(e_prev, e_next), -1, 1)), 1e-4). If a sliver face has zero normal, inherit area-weighted normal from incident valid faces."
+      },
+      "invariants_and_compactness": {
+        "signed_volume": "Let o = bbox.center(). Sum over all triangulated faces: vol6 += dot(va - o, cross(vb - o, vc - o)); signed_volume = vol6 / 6.0.",
+        "euler_and_genus": "euler = V - E + F. Connected shell count C via Union-Find across shared undirected edges. If watertight: genus = max(0, (2*C - euler) / 2).",
+        "watertight_predicate": "faces > 0 && topo_invalid_faces == 0 && boundary_edges == 0 && non_manifold_edges == 0 && non_manifold_verts == 0 && nan_verts == 0 && consistent_winding.",
+        "scale_invariant_compactness": "compactness = signed_volume / pow(surface_area, 1.5). Solid has negligible volume iff !(isfinite(compactness) && surface_area > 0 && compactness > 1e-9). (Cube = 0.068, Sphere = 0.094; rejects zero-thickness skins/pancakes at any scale from micrometers to kilometers)."
+      }
+    },
+    "2_localized_arrangement_csg": {
+      "step_1_feature_aware_normalization": {
+        "purpose": "Keep fixed tolerances small relative to the thinnest operand dimension so a 1 mm hole in a 10 m plate is never erased by welding.",
+        "formula": "Combined AABB [cmin, cmax], center = 0.5*(cmin+cmax), raw_scale = max(ext.x, ext.y, ext.z). Find smallest positive axis extent `feature` (> raw_scale * 1e-12) across AABB(A) and AABB(B). If raw_scale > 32.0 * feature, set norm_scale = max(feature * 32.0, raw_scale / 1e6), else norm_scale = raw_scale. Normalize vertices v' = (v - center) / norm_scale whenever norm_scale not in [0.25, 8.0], |center| > 1e3, or extreme_ratio holds."
+      },
+      "step_2_inside_outside_classification": {
+        "primary_ray_parity": "Shoot up to 2 irrational rays R0 = (0.7310552815, 0.5178911243, 0.4442371891), R1 = (0.3917284512, 0.8129471638, 0.4309184726) through opposing TriBvh. Möller-Trumbore intersection: if t in [-1e-6, 1e-6] or barycentric u, v, 1-u-v within 1e-6 of boundary (or ray parallel within 1e-7 of plane), mark ray as Graze and try next ray; otherwise return (hits & 1) == 1.",
+        "winding_number_fallback": "If both rays graze, evaluate exact Van Oosterom & Strackee solid angle sum: wn = (1 / 2*PI) * sum_t atan2(dot(a, cross(b, c)), |a||b||c| + dot(a,b)|c| + dot(b,c)|a| + dot(c,a)|b|) where a=v0-p, b=v1-p, c=v2-p. Inside iff |wn| > 0.5."
+      },
+      "step_3_local_polygon_subdivision": {
+        "plane_eps": 1e-7,
+        "coplanar_threshold": "|dot(n_a, n_b)| > 1.0 - 1e-6",
+        "procedure": "For each triangle ta in A overlapping B's BVH: query candidate triangles tb. If coplanar and 2D SAT overlaps, record tb in coplanar_cands and add tb's 3 edge-perpendicular planes as CutPlanes. If non-coplanar and both triangles straddle each other's plane with overlapping 1D intervals along line_dir = normalize(cross(n_a, n_b)) (within 1e-5), merge/add tb's plane as a CutPlane. Clip ta (stored in SmallVec<Vec3, 8>, capped at 4096 fragments) against each CutPlane ONLY if fragment AABB overlaps CutPlane AABB and 1D cut interval overlaps [seg_lo - 1e-5, seg_hi + 1e-5]."
+      },
+      "step_4_fragment_keep_table": {
+        "coplanar_check": "Fragment centroid c is CoplanarSame/CoplanarOpp if for some tb in coplanar_cands, |dot(n_b, c) - w_b| < 1e-5 and c projects within 1e-7 of tb's triangle (clamped to finite edge segments, never infinite edge lines!).",
+        "decision_rules": {
+          "Union": "From A: keep Outside & CoplanarSame (no flip). From B: keep strictly Outside (no flip).",
+          "Difference_A_minus_B": "From A: keep Outside & CoplanarOpp (no flip). From B: keep Inside (FLIP winding).",
+          "Intersect": "From A: keep Inside & CoplanarSame (no flip). From B: keep strictly Inside (no flip)."
+        }
+      },
+      "step_5_post_assembly_manifold_repair_pipeline": [
+        "1. Weld vertices at tol = 1e-6 (X-sorted sweep) and drop degenerate triangles.",
+        "2. Cancel duplicate/opposing triangles sharing identical canonical vertex triples (net signed count).",
+        "3. If bad/unoriented edges > 0: run 3D Point-BVH T-junction elimination (tol = 1e-5, up to 8 passes; guard against splitting edges where interior diagonal (bv, c) is already saturated count >= 2; pair-match interior fallback splits).",
+        "4. If bad > 0: progressive boundary-vertex X-sweep snapping at tolerances [5e-6, 2e-5, 8e-5, 2e-4] interleaved with sliver unfolding and T-junction passes.",
+        "5. If bad > 0: prune folded sliver flaps (height < 2e-3, connected components <= 16 tris whose outer perimeter touches only count==1 and count>=3 edges and zero count==2 host edges).",
+        "6. If 0 < bad <= 24: seal isolated 3-edge micro-sliver boundary cycles (height < 1e-4) and flip isolated triangles whose 3 half-edges all collide in direction with manifold neighbors.",
+        "7. Unfold 180-degree folded coplanar triangle pairs across shared manifold edges via exact diagonal edge flips (a,b) -> (c,d).",
+        "8. Simplify coplanar & collinear-ridge vertices (< 3 distinct incident plane normals, identical mat_id) using Edelsbrunner's Link Condition (|N(u) ∩ N(v)| == 2 and shared_faces == 2) with dirty-vertex tracking."
+      ],
+      "step_6_perturbation_retry_and_noop_guard": {
+        "perturbations": "If bad_edges > 0 (or Union produced empty), retry up to 4 deterministic nudges of operand B around B's AABB center (translations ~1.4e-5..4.2e-5, scales 1 +/- 1.9e-5..4.1e-5, tiny rotations ~0.015 deg on attempts 3-4). For Difference/Intersect, if a perturbed retry succeeds with thickness (2*vol/area) < 5e-4*b_ext + 1e-4, discard the perturbation skin and return empty mesh.",
+        "silent_noop_guard": "If result equals A unchanged (or empty on Difference/Intersect), sample up to 48 vertices + 48 face centroids of the probe in probe-normalized space; if any sample lies decisively (> 1e-3 of probe min dim) on the contradicted side of the container, return an explicit ExtremeSizeRatio error instead of silently returning A."
+      },
+      "multi_shell_and_self_intersection_verification": {
+        "frames": "Run BVH triangle-pair overlap check in world axes first (6M work budget). If budget expires (e.g. thousands of parallel diagonal fins with overlapping world AABBs), compute dominant edge direction via 64-step power iteration on length-weighted longest-edge covariance and retry (6M), then try 4 deterministic fallback orthonormal frames (XY 45 deg, XZ 45 deg, YZ 45 deg, golden-ratio axis), then 40M final budget -> Clear | Overlap | Unverified.",
+        "cavity_rule": "For multi-component meshes, compute per-component local compactness. Negative-compactness shells inside positive outer shells with zero triangle crossings are valid hollow cavities (Clear); positive shells inside positive shells are invalid containment (Overlap)."
+      }
+    },
+    "3_primitives_and_procedural_solids": {
+      "box": "Centered at (0,0,0), 8 verts, 6 quad faces tagged top(+Z), bottom(-Z), front(-Y), back(+Y), left(-X), right(+X).",
+      "cylinder_and_cone": "Z-aligned in [-h/2, +h/2], segs clamped [3, 128], vertex k at angle 2*PI*k/segs (so segs=6 places flat-topped/vertex-X hex corners at k*60 deg). Handles apexes cleanly when r_top <= 1e-9 or r_bot <= 1e-9.",
+      "sphere_and_torus": "UV sphere (u_segs [4,96], v_segs [3,48], south/north poles + quad rings); Torus in XY plane (major R, minor r, major_segs [6,96], minor_segs [4,48]).",
+      "pipe": "Genus-1 hollow cylinder (0 < r_in < r_out), outer quads ('side'), reversed inner quads ('bore'), top/bottom annular quads.",
+      "revolve": "Lathe 2D (r, z) profile (r >= 0) around Z. Auto-closes open start/end with r > 1e-7 to poles on Z axis (r = 0); detects closed loops when start == end.",
+      "loft_and_sheet": {
+        "loft": "Sort sections by z; resample each closed 2D polygon uniformly by arc-length to segs [8, 128]; cyclically shift each ring to minimize centered squared distance to previous ring (prevents twist on concave C/pleated shapes). Supports solid caps (t == 0) or open-ended genus-1 thin shell (t > 0) offset inward along smooth quad-accumulated vertex normals.",
+        "sheet": "Thickened 3D parametric grid rows x cols (<= 65536 pts) offset +/- t/2 along smooth grid normals and sealed along perimeter rims (genus 0 when wrap_u=false, genus 1 cylinder/mantle when wrap_u=true)."
+      },
+      "thread": "Helical Z-shaft z in [0, pitch*turns]. Trapezoidal ISO-style wave on phase = fract(z/pitch - j/segs): flat root [0, 0.12], rising flank [0.12, 0.44], flat crest [0.44, 0.56], falling flank [0.56, 0.88], flat root [0.88, 1.0], multiplied by smooth entry/exit taper min(z/(0.35*pitch), (H-z)/(0.35*pitch)) clamped to [0,1] so end caps are exact circles.",
+      "spur_gear": {
+        "parameters": "teeth z in [4, 200], module m > 0, height h > 0, pressure_angle alpha in [5, 45] deg, optional bore_r < rf.",
+        "geometry": "rp = m*z/2, ra = rp + m, rf = max(rp - 1.25*m, 0.1*rp), rb = rp*cos(alpha). Involute function inv(r) = (r <= rb) ? 0 : tan(acos(rb/r)) - acos(rb/r). Circumferential backlash half-angle = (0.04*m)/(2*rp). Half-tooth angle at radius r: raw_ang(r) = PI/(2*z) - backlash + (tan(alpha) - alpha) - inv(r). Binary-search truncate r_tip in [max(rb,rf), ra] if raw_ang(ra) < min_tip_ang. Sample 3-4 points per involute flank, tooth 0 centered on +X. Extrude along Z (with 32-seg inner bore hole if bore_r > 0)."
+      },
+      "text3d": "Built-in 5x7 bitmap glyph table for ASCII [A-Z, 0-9, space, '-', '.', '_', ':']. Merge contiguous horizontal set bits per scanline into disjoint boxes separated by a 4% cell-size inter-row gap so adjacent strokes never create non-manifold shared edges. Reject unsupported characters explicitly."
+    },
+    "4_curves_sweeps_and_2d_hole_bridging": {
+      "bezier_3d": "De Casteljau evaluation for 2..64 control points across segs in [4, 128].",
+      "nurbs_3d": "Clamped uniform knot vector of length n + p + 1 (degree p in [1, min(n-1, 5)]), Cox-de Boor rational basis evaluation with optional positive weights.",
+      "mitered_parallel_transport_sweep": {
+        "shared_by": ["make_tube", "make_sweep", "make_sweep_advanced"],
+        "frame_propagation": "Segment direction d_k = normalize(path[k+1] - path[k]). Propagate normal via minimal Rodrigues rotation from d_{k-1} to d_k so straight segments never twist. On closed loops, seed initial frame from normalize(path[1] - path[n-1]).",
+        "miter_plane_projection": "At interior/closed joint i, bisector = d_in + d_out. If 0.5*|bisector| < 1e-6, return explicit 180-degree U-turn error. Let plane = normalize(bisector). Place 2D profile offset o = normal*x + binormal*y (with optional linear scale_end taper and twist_deg rotation) and project along d_out onto miter plane: p_ring = origin + o - d_out * (dot(o, plane) / dot(d_out, plane)).",
+        "self_intersection_guards": "Verify every longitudinal edge advances positively along d_k: dot(ring[k+1][j] - ring[k][j], d_k) > 1e-9 * |path[k+1] - path[k]|, plus final BVH self-intersection check."
+      },
+      "extrude2d_with_holes": {
+        "algorithm": "Orient outer polygon CCW (area > 0) and inner holes CW (area < 0). Sort holes descending by their maximum X vertex coordinate. For each hole's rightmost vertex hp, find the closest mutually visible vertex oi on the current stitched polygon (testing segment-segment proper intersection against all stitched and hole edges, penalizing oi to the left of hp by 10x) and splice the hole loop into the outer loop via a zero-width bridge (oi -> h_start .. h_start -> oi). Triangulate top (CCW) and bottom (CW) caps via ear-clipping (ignoring bridge coordinate duplicates during point-in-triangle checks) while emitting clean quad side walls on the original unbridged loops."
+      }
+    },
+    "5_topological_and_deform_modifiers": {
+      "semantic_selectors": {
+        "FaceSelector": "All, Top (nz > 0.7), Bottom (nz < -0.7), Front (ny < -0.7), Back (ny > 0.7), Left (nx < -0.7), Right (nx > 0.7), Sides (|nz| < 0.3), Normal(dir, tol_deg), Tag(str), Op(id), Max/Min X/Y/Z, CoordGt/Lt, Boolean And/Or/Not.",
+        "EdgeSelector": "All, Vertical (|dz| > 0.7*len && dihedral >= 20 deg), Horizontal (|dz| < 0.2*len), TopRim (both verts at max_z && dihedral >= 2 deg), BottomRim (at min_z), OuterRim (TopRim || BottomRim), Sharp(min_deg, default 35), Boundary (1 face), OnFaces, Between, And/Or/Not."
+      },
+      "extrude_faces": "Compute average normal (or explicit dir). If dot(offset, area_weighted_selected_normal) >= 0: duplicate selected patch vertices + offset, stitch naked boundary directed edges (u,v) with quad walls (u, v, nv, nu). If < 0 (inward extrusion): build swept prism solid from selected patch to patch + offset and boolean-subtract it as a pocket.",
+      "inset_faces": "True uniform-width edge offset in each selected face's plane: corner miter vector m_i = (n_prev + n_next) / (1 + dot(n_prev, n_next)). Compute exact edge-collapse upper bound max_amount across all face edges; error if amount <= 0 or amount >= max_amount. Emit rim quads and inner polygon.",
+      "bevel_edges": {
+        "path_1_vertical_z_prism": "Extract 2D Z-prism footprint (outer CCW + up to 32 CW through-holes). At sharp 2D corners (turn >= 20 deg), clamp d <= min(width, 0.45*l1, 0.45*l2), emit circular arc of `segments` [1,8] with arc_r = d*tan(half_angle), and re-extrude with holes.",
+        "path_2_z_rims": "Extract layered Z-prism rings (or footprint with holes). Inset top/bottom outer loops by circular profile (ins = w*(1-cos(a)), dz = w*(1-sin(a))) clamped against available vertical height, 2D edge collapse, opposite-edge clearance, and hole clearance. If original mesh has multiple materials, intersect original mesh (as left operand) with beveled solid to preserve bore/cap material boundaries.",
+        "path_3_general_polyhedron": "Partition cyclic face fan around each affected vertex into contiguous sectors separated by selected edges. Unselected edges within a sector share one miter/crease-displaced vertex. Clamp global displacement scale t in [0,1] via 16-iteration binary search so every original sub-triangle keeps >= 5% of its oriented area. Emit shrunken faces, selected-edge bevel quads, and >=3-edge reversed corner polygons."
+      },
+      "catmull_clark_creased": "Up to 4 levels. Optional crease_deg (default 55 deg when crease=true): edges with dihedral >= crease_deg use midpoint (u+v)/2 instead of smooth (u+v+f0+f1)/4; vertices with >=3 sharp edges are pinned, ==2 sharp edges use 0.5*P + 0.25*(mid0 + mid1), smooth valence-n vertices use (sum_F + 2*sum_E)/n^2 + ((n-3)/n)*P.",
+      "shell_and_solidify": {
+        "z_prism_shell": "2D line-offset outer and hole loops by thickness (trimming inverted short fillet segments), extrude cavity, and boolean-subtract.",
+        "solidify_general": "Angle-weighted vertex pseudonormals n_v, miter scale clamp(1 / min_dot, 1.0, 2.2), outer/inner shell offset by thickness * miter, rim quads on naked boundary half-edges. Includes Z-cap planar-trim fallback (offsetting side walls with side-only normals and clipping/capping at z_min+t / z_max-t) when dense vertical loft rings are closer than thickness.",
+        "nonlinear_deformers": "Auto-subdivide triangles along deformation axis (up to 4 midpoint passes, <= 40k tris) before applying SimpleDeform (twist, taper, arc-length-preserving bend R = L / rad), parallel-transport curve warp, or trilinear 8-corner FFD lattice."
+      },
+      "qem_decimate": "Garland-Heckbert 10-float symmetric quadrics weighted by sqrt(area). Min-heap of candidate edge collapses scored at optimal 3x3 Cramer's rule point (if inside 0.25*elen padded AABB) or best of {u, v, mid}. Enforce full Edelsbrunner Link Condition: shared_tris == 2, |lk(u) ∩ lk(v)| == 2 (c0, c1), AND !(u_has_edge(c0,c1) && v_has_edge(c0,c1)) (prevents collapsing a 4-tri tetrahedron into a 2-tri degenerate envelope), plus normal-flip guard (dot >= 0.25)."
+    },
+    "6_voxel_remesh_and_plane_bisect": {
+      "surface_nets_voxel_remesh": {
+        "grid_setup": "Default h = bbox_diag / 28, clamped so max_axis / h <= 128. Align grid parity (0.0 vs 0.5 shift) to preserve symmetric part centers.",
+        "scanline_voxelizer": "Project triangles onto YZ, XZ, and XY scanline grids with deterministic ~1e-7*h irrational ray jitter (SoS parity). Fill interior voxels using non-zero winding numbers along X scanlines (unions overlapping multi-shell inputs without XOR voids).",
+        "q3_manifold_repair": "Precompute 256-entry const LUT where a 2x2x2 corner bitmask is valid iff both `mask` and `!mask` are 6-connected on the cube graph Q3. Run monotone interior-only (false -> true) passes flipping minimal corners until all cells are Q3-manifold (guarantees 0 non-manifold edges and 0 pinch vertices).",
+        "dual_contour_and_calibration": "Place dual vertex per active cell by snapping active cube-edge midpoints to exact X/Y/Z scanline triangle hits, emit dual quads, run 2 passes of Taubin smoothing (lambda = 0.2863, mu = -0.3008), and run 2 passes of damped surface-normal displacement (delta = 0.9641 * (V_target - V_cur) / area_sum) to restore exact input volume."
+      },
+      "plane_bisect": "Direct half-space triangle clipper against dot(n, x) <= offset (projecting on-plane vertices within 1e-9*scale onto exact plane, caching cut vertices per undirected edge). Stitch unpaired boundary half-edges on the cut plane into closed 2D loops (turning sharpest CCW at degree > 1 vertices), classify CCW outers vs CW holes, assign holes to smallest enclosing outer, and triangulate planar cap."
+    },
+    "7_conformal_uv_and_atlas_packing": {
+      "chart_segmentation": "Seed flood-fill from largest-area faces first; grow across manifold edges within angle_deg and bounded angular drift from seed/running-mean normal; absorb tiny <= 4-face / < 1.5%-area islands when fold-free; split closed genus-0 shells so every chart has a boundary.",
+      "lscm_and_arap": "Planar charts project directly onto orthonormal tangent basis (0 distortion). Curved charts pin the 2 farthest boundary vertices at (0,0) and (d3,0), assemble sparse normal equations A^T A x = A^T b from conformal triangle gradients, and solve via Jacobi-preconditioned Conjugate Gradient. If non-inverted chart has texel_cv > 0.08, run up to 5 damped (0.65) local-global 2D ARAP iterations, accepting only if fold-free and texel_cv improves by >= 5%.",
+      "obb_and_maxrects": "Align each chart to its minimum-area bounding box via 2D monotone-chain convex hull + rotating calipers, scale UV area to match 3D surface area (uniform texel density), bisect low-fill concave charts and ultra-long strips, and pack into [0,1]^2 via 16-step binary search over 6 sort orders x 5 MaxRects heuristics (BSSF, BLSF, BAF, BL, ContactPoint) + deterministic 2-opt swaps.",
+      "clean_room_policy_replacement": "Instead of copying literal int4 weight tables from GPL reference code, rank candidate concave chart cuts analytically by score = 10000 * aabb_gain + 1500 * (1.0 - cross_span_fill) - 2000 * (slab_area / chart_area) and evaluate LSCM on the top 3 cuts; select chart-level UvPolicy via deterministic geometric regime rules on (flat_frac, smooth_frac, concave_frac, aspect_min) or train fresh weights offline on synthetic procedural meshes."
+    },
+    "8_cad_feature_compiler_and_lint": {
+      "feature_extraction": {
+        "coplanar_planes": "BFS merge adjacent faces within 1.5 deg and plane_tol = max(1e-4*diag, 1e-6); label +x/-x/+y/-y/+z/oblique.",
+        "cylinders_bore_and_boss": "Cluster smooth adjacent patches (1.5..50 deg dihedral) sharing a consistent cross-product axis, project vertices onto 2D plane perpendicular to refined axis, fit circle via Kåsa's 3x3 algebraic least-squares solver (max radial error <= 4% r, RMS <= 2% r, sweep >= 175 deg), reject spheres/tori via axial bend sign checks, and classify bore (inward normals) vs boss (outward normals).",
+        "symmetry_and_wall_thickness": "Check mirror symmetry across bbox center X/Y/Z via O(V) spatial hash + surface-triangle fallback (>= 99% vertex and centroid match). Estimate wall thickness by shooting inward rays (-n_f) from up to 128 largest/strided faces and reporting min, p01 (1st percentile), and median."
+      },
+      "craftsmanship_lint_and_contacts": {
+        "per_part_codes": "INVALID_SOLID, FLOATING_SHELL (components > 1), DEGENERATE_FACES (> 0.5%), THIN_WALL ((2*vol/area)/diag < 0.005), EXTREME_ASPECT (max_dim/min_dim > 20), opt-in RAW_BOX.",
+        "assembly_contact_graph": "Sweep-and-prune world AABBs (up to 2016 pairs across parts and transformed instances). Compute exact BVH surface distance: min_dist >= grazing_max -> DISJOINT; 0 < min_dist < 5e-4 * pair_diag -> NEAR_GAP (GRAZING_GAP); touching -> test strict interior triangle-edge piercing witness and inward-nudged centroid winding containment to distinguish flush mating CONTACT from volumetric INTERSECTING (PART_INTERSECTION)."
+      }
+    },
+    "9_software_renderer_and_svg_drafter": {
+      "studio_png_renderer": {
+        "views": "quad (2x2: Front +Y, Right -X, Top -Z, Iso (-1, 1, -0.78)) or single full-frame view (front, back, right, left, top, iso). Each viewport independently frames its projected 2D bounds to 86% fill.",
+        "shading_pipeline": "Vertical gradient backdrop -> opaque Gouraud/flat Pineda Z-buffered triangle pass (key + fill + hemisphere lighting) -> Z-biased dark feature-edge overlay (dihedral > max(22 deg, smooth_angle)) -> branchless 3x3 depth-buffer SSAO & silhouette darkening -> back-to-front sorted alpha-blended translucent/transmissive triangle pass -> 3x5 bitmap view label -> L1-streaming 2-scanline Fixed-Huffman PNG encoder."
+      },
+      "svg_blueprint_drafter": "1200x900 vector SVG with 4 viewports (Front X-Z, Right Y-Z, Top X-Y, Isometric 3/4), crisp feature-edge projection, automatic orthographic width/height dimension callout arrows in active scene units, and an engineering summary block."
+    },
+    "10_asset_importers_and_exporters": {
+      "importers": {
+        "obj": "Max 32 MiB / 200k faces; supports v, f, v/vt/vn, negative indices, inline '#' comments, n-gons; welds vertices at 1e-5 grid.",
+        "stl": "Auto-detects binary STL (84 + 50*N == len) vs ASCII STL; welds vertices; fixes inward winding if closed.",
+        "glb": "glTF 2.0 binary parser with strict integer-overflow, buffer-slice, node-depth (<=64), visit-budget (<=16384), and instance-budget (<=4096) guards; expands scene hierarchy TRS, negative-determinant mirrored winding flips, EXT_mesh_gpu_instancing (float32 and normalized int8/int16 quaternions), IEC 61966-2-1 linear->sRGB material conversion, plus load_scene (multi-part, skipping UCX_* and *_LOD[1..]) and load_solid (explicit boolean union)."
+      },
+      "exporters": {
+        "glb": "Per-material-group vertex compaction & welding on quantized (pos, unit_normal, uv), u16 indices when < 65535 verts else u32, omits TEXCOORD_0 when untextured, linearizes sRGB baseColor/emissive, emits KHR_materials_{transmission,ior,emissive_strength}, hierarchical group nodes, O(V) TRS deduplication, and optional EXT_mesh_gpu_instancing (single batch for compact >=4 instances, 2x2x2 octant spatial cells when spread_ratio >= 20 and count >= 16).",
+        "step_ap214": "ISO 10303-21 faceted B-Rep: partitions connected shells, classifies positive outer shells vs negative inner voids, assigns each void to smallest enclosing outer shell via ray/winding test, emits MANIFOLD_SOLID_BREP or BREP_WITH_VOIDS with ORIENTED_CLOSED_SHELL(.F.), triangulating any non-planar n-gons (dev > 1e-6) and deduplicating zero-length edges.",
+        "threemf_stl_obj_blend": "3MF OPC ZIP (core single/multi-object), binary STL, multi-object `o <name>` OBJ, and optional headless Blender CLI subprocess bridge for `.blend`."
+      }
+    },
+    "11_printability_dfm_and_orientation_addon": {
+      "hardware_database": "18 printer profiles (14 FDM: Bambu A1 mini/A1/P1S/X1C/H2D single & dual, Prusa MK4S/CORE One/XL, Voron 2.4 250/300/350, Creality K1C/K2 Plus; 3 MSLA: Elegoo Mars 5 Ultra/Saturn 4 Ultra, Formlabs Form 4; 1 SLS: Formlabs Fuse 1+), 9 material profiles (PLA, PETG, ABS, ASA, TPU, PA_CF, RESIN_STD, RESIN_TOUGH, SLS_PA12), and 6 M2-M5 heat-set insert specs.",
+      "nine_dfm_checks": [
+        "1. Watertight & Manifold: B==0, NM==0, consistent winding, positive non-negligible volume.",
+        "2. Build Volume & Exclusion Zones: usable XY/Z envelope fit + exact 3D SAT triangle-AABB intersection against machine exclusion zones (e.g. front-left filament cutter or dual-nozzle edge strips).",
+        "3. Overhang Angles: downward faces (nz < -sin(limit_deg)) above bed_tol excluding bridges/ceilings (exempt on SLS).",
+        "4. Floating Islands: Prong A (equal-Z vertex-plateau DSU local Z-minima above bed) + Prong B (adaptive Z-slice 2D contour extraction & winding-number XY support verification against previous slice).",
+        "5. Bridges vs Unsupported Ceilings: coplanar downward ceiling clusters (nz < -0.98); classify boundary edges supported from below, chain into polylines, verify free corners lie inside 2D support convex hull, and compare caliper/chain gap span against min(printer, material) max_bridge_mm.",
+        "6. Wall Thickness: coplanar patch decomposition + 5-ray 12-degree inward cone BVH raycast across interior grid samples, narrow-strip centroids, <20-deg razor edges, blunt-razor narrow caps, and 3-sided/spearhead acute tips, while filtering valid >=20-deg convex corner/apex self-hits whose flanks exceed 2*min_wall.",
+        "7. Bed Adhesion & Tipping Stability: bed contact area (<4 mm^2 fail, <100 mm^2 warn on FDM), divergence-theorem volumetric CoM (x,y) inside 2D convex hull of bed footprint, and height-to-min-caliper-width ratio (>3.0 bedslinger, >4.0 CoreXY).",
+        "8. Multi-Part Clearance: pairwise BVH minimum surface distance across scene parts (<0.5*limit fail, <limit warn, intersecting fail).",
+        "9. Material Compatibility & Multi-Material Purge: tech match, enclosure/hardened-nozzle warnings, Z-layer band material transition swap counter, purge mass, extruded shell+infill mass, and print time."
+      ],
+      "auto_orient_solver": "Generate up to 24 deduplicated down-directions (6 canonical axes + top 16 area-weighted spherical-quantized planar face clusters + top 12 3D incremental convex-hull facets). Score each with fast DFM audit (wall thickness skipped during search); if XY build-volume fails, test 90/180/270 deg Z-yaws plus 2D rotating-calipers minimum-bounding-rectangle (MBR) Z-yaws; run full DFM audit including wall thickness on the winning pose.",
+      "deflate_slicer_3mf": "Pure-C++ RFC-1951 Deflate (32 KiB LZ77 hash chains + Stored/Fixed/Dynamic canonical Huffman block cost selector) + CRC-32 PKZIP writer emitting 3D/3dmodel.model (unit='millimeter', <basematerials>, <m:colorgroup>, per-material sub-meshes, assembly <components>), Bambu/Orca Metadata/model_settings.config & project_settings.config & plate_1.json, Prusa Metadata/Slic3r_PE_model.config, and 256x256 Metadata/plate_1.png thumbnail."
+    }
+  },
+  "dsl_and_evaluator_specification": {
+    "primary_pipeline_language": {
+      "syntax_structure": "Statements separated by newlines or ';'; newline followed by '|' continues a pipeline expression. Supports: (1) Macro definitions `def ident(p1, p2=default) = expr`, (2) Assignments `ident = expr` (`_`-prefixed identifiers remain script-local temporaries; non-`_` meshes enter `Scene` and non-`_` finite scalars persist in `Scene::scalars`), (3) Standalone query/scene calls.",
+      "expressions_and_types": "Values: Number(double), Bool, String, List/Tuple, Mesh(PolyMesh). Operators: `+ - * /` and unary `+ -`, math functions (`sqrt, sin, cos, tan, asin, acos, atan, atan2, abs, deg, rad`), constant `pi`, list comprehensions `[expr for var in range(start?, stop, step?)]`.",
+      "safety_budgets": {
+        "max_parse_recursion_depth": 128,
+        "max_batch_at_points": 512,
+        "max_comprehension_iters_per_list": 512,
+        "max_total_comprehension_steps": 8192,
+        "max_macro_call_depth": 16,
+        "max_total_macro_calls": 2048
+      },
+      "transactional_execution": "Wrap every script evaluation in SceneTransaction (capturing CoW snapshot of parts, groups, instances, scalars, unit, revision, snapshots, and undo_stack). On any parse error, runtime error, or strict_manifold violation, abort transaction to restore exact pre-evaluation state."
+    },
+    "secondary_positional_line_dsl": {
+      "purpose": "Compact whitespace-tokenized imperative command dialect (`new`, `add`, `sub`, `int`, `bev`, `shl`, `ext`, `ins`, `subdiv`, `mov`, `rot`, `scl`, `z0`, `mir`, `del`, `ckpt`, `rb`, `undo`, `units`) with strict token-arity validation."
+    }
+  },
+  "interface_surfaces_cleanroom_spec": {
+    "ui_and_cli_non_infringement_guidelines": {
+      "binary_names": "polyforge (core CLI), polyforge-mcp (stdio MCP), polyforge-httpd (HTTP microservice), polyforge-fab (3D print DFM CLI/MCP)",
+      "redesigned_cli_commands": {
+        "polyforge build": "Evaluates modeling script (replaces `eval` presentation; supports `--all-parts`, `--export <path>`, `--preview <png>`, `--camera <quad|iso|front|back|left|right|top>`, `--res <px>`, `--blueprint <svg>`, `--units <u_str>`, `--permissive` [opts out of default strict manifoldness], `--audit`, `--format <json|compact>`).",
+        "polyforge audit": "Runs deterministic geometric lint & assembly contact analysis.",
+        "polyforge analyze <mesh_file>": "Imports `.glb/.obj/.stl` and outputs topological invariants + compiled CAD feature report.",
+        "polyforge grammar": "Prints clean-room authored language reference (`--topic <deform|curves|uv|remesh|scene>` or `--ebnf` / `--gbnf`)."
+      },
+      "exit_code_contract": {
+        "0": "Success",
+        "1": "Script evaluation, I/O, or export error",
+        "2": "CLI argument/flag usage error",
+        "3": "Strict solid manifold/self-intersection/DFM gate failure"
+      },
+      "redesigned_compact_telemetry_format": "Author fresh formatting templates in C++ (e.g., `PASS [4.20ms] solids=1 | flange: verts=265 faces=546 manifold=YES nm_edges=0 open_edges=0 genus=5 vol=2.576 bounds=...`) so diagnostic text is 100% original while conveying identical machine-readable metrics."
+    },
+    "mcp_jsonrpc_server": {
+      "protocol": "JSON-RPC 2.0 over newline-delimited stdin/stdout (`protocolVersion: '2024-11-05'`), zero stdout mutex held during geometry worker execution, `try/catch` isolation around every tool call, optional `--journal <jsonl_path>`.",
+      "tools": [
+        "build (executes script with default strict rollback, auto-appends lint findings when non-empty, supports fused `outputs: string[]` returning inline base64 `image/png` blocks)",
+        "query (returns scene summary, single-part CAD feature sheet via `part`, full contact/lint report via `audit: true`, or progressive topic docs via `topic`)",
+        "state (O(1) CoW snapshot actions: `save`, `restore`, `undo`, `clear`)",
+        "write (exports one or multiple `outputs` for a single part or full `assembly: true`)"
+      ]
+    },
+    "http_microservice": {
+      "routes": [
+        "GET /health -> worker pool & version JSON",
+        "GET /grammar -> language reference / topic / GBNF",
+        "POST /v1/build -> sandboxed script evaluation (`allow_fs_import = false`, base64 in-memory `assets` map, returns JSON telemetry or binary mesh/PNG/SVG with `X-PolyForge-*` invariant headers)",
+        "POST /v1/convert -> direct base64 mesh processor (import -> optional Y-up override, scale, Z0-center, QEM decimation -> export)"
+      ],
+      "hardening": "Bounded `sync_queue` (`workers * 8`, immediate HTTP 503 with `Retry-After: 1` when full), 15s socket read/write deadlines, 16 KiB max header line (HTTP 431), 16 MiB max `Content-Length` (HTTP 413), `Expect: 100-continue` support, HTTP 501 on chunked encoding."
+    },
+    "wasm_c_abi_and_js_sdk": {
+      "c_exports": [
+        "pf_alloc(size_t) -> uint8_t*",
+        "pf_dealloc(uint8_t*, size_t)",
+        "pf_result_ptr() -> const uint8_t*",
+        "pf_result_len() -> uint32_t",
+        "pf_result_is_err() -> uint32_t",
+        "pf_session_new() -> uint32_t",
+        "pf_session_free(uint32_t)",
+        "pf_session_set_unit(id, ptr, len) -> uint32_t",
+        "pf_session_insert_asset(id, name_ptr, name_len, data_ptr, data_len) -> uint32_t",
+        "pf_session_eval(id, code_ptr, code_len, dialect, strict, unit_ptr, unit_len) -> uint32_t",
+        "pf_session_inspect(id) -> uint32_t",
+        "pf_session_inspect_part(id, part_ptr, part_len) -> uint32_t",
+        "pf_session_lint(id, include_raw_box) -> uint32_t",
+        "pf_session_tx(id, action_ptr, action_len, tag_ptr, tag_len) -> uint32_t",
+        "pf_session_export(id, ext_ptr, ext_len, part_ptr, part_len, size, view_ptr, view_len, is_scene) -> uint32_t",
+        "pf_session_features(id, part_ptr, part_len) -> uint32_t"
+      ],
+      "js_wrapper_requirements": "Zero top-level `node:*` imports in edge/browser entrypoints; cache `WebAssembly.Module` instances in a `WeakMap` and automatically evict and re-instantiate if `WebAssembly.RuntimeError` (trap/OOM) occurs."
+    }
+  },
+  "implementation_plan_and_verification_matrix": {
+    "mandatory_engineering_rules_for_junior_staff": [
+      "1. DETERMINISM: Never iterate over `std::unordered_map` or `std::unordered_set` when emitting vertices, faces, edges, UV charts, or file bytes. Always use `std::map`, `std::set`, or `std::sort` on flat vectors with tie-breaker index comparisons.",
+      "2. FLOATING-POINT DISCIPLINE: Use `double` (`f64`) for all 3D geometry, BVH bounds, normals, and CSG predicates; convert to `float` (`f32`) ONLY at binary export boundaries (GLB, STL, Z-buffer). Use `std::strong_ordering` / total-order float comparator (`total_cmp`) when sorting floats.",
+      "3. ZERO UNBOUNDED INPUTS: Enforce hard caps on imported bytes (32 MiB), imported faces (200k), GLB node visits (16384), script statements (4096), comprehension steps (8192), and macro depth (16). Check integer multiplication/addition for overflow before slicing buffers.",
+      "4. COMPILER GATES: Compile all targets with `-Wall -Wextra -Wpedantic -Werror -Wconversion -Wshadow` (and AddressSanitizer + UndefinedBehaviorSanitizer in CI)."
+    ],
+    "phased_build_milestones": [
+      {
+        "phase": 1,
+        "name": "Math, PolyMesh, Invariants & Exporters",
+        "deliverables": "Vec3, Aabb, Trs, SmallVec, PolyMesh, X-sorted weld_and_clean, packed-u64 MeshInvariants (including CSR pinch-vertex check), Primitives, STL/OBJ/3MF/STEP/GLB I/O.",
+        "acceptance_gate": "All primitives pass `WT==true, NM==0, B==0, non_manifold_verts==0`; GLB Y-up/sRGB round-trip preserves dimensions within 1e-5; pinch-vertex two-tetrahedra test is rejected."
+      },
+      {
+        "phase": 2,
+        "name": "BVH, Spatial Queries & Localized Arrangement CSG",
+        "deliverables": "64B TriBvh, clearance, section_z, assembly contact classifier, boolean_op, boolean_batch, repair pipeline, perturbation retry, multi-frame overlap/self-intersection verifiers.",
+        "acceptance_gate": "Coplanar cubes union to exact volume; 1e6:1 part-to-cutter ratio drills genus-1 through-hole cleanly; 8,000 parallel 45-degree diagonal slivers clear overlap check in < 1.0s; byte-identical GLB across 4 concurrent threads."
+      },
+      {
+        "phase": 3,
+        "name": "Modeling Modifiers, Curves, Remesh, UVs & CAD Features",
+        "deliverables": "Selectors, extrude, inset, 3-path bevel, creased Catmull-Clark, shell/solidify, deformers, QEM decimation, Surface Nets voxel remesh, direct plane bisect, LSCM+ARAP+MaxRects UV unwrap, Kåsa cylinder/plane feature compiler.",
+        "acceptance_gate": "Chained top+bottom bevel equals outer_rim bevel; LSCM produces 0 inverted UV triangles across 12 canonical CAD/organic parts; voxel remesh + oblique bisect produces 100% watertight solid."
+      },
+      {
+        "phase": 4,
+        "name": "Zero-GPU Studio Renderer, DSL, CLI, MCP, HTTP & WASM",
+        "deliverables": "Pineda Z-buffer + SSAO + L1-streaming PNG encoder, 1200x900 SVG drafter, CoW Scene, Parser/Evaluator, CLI, stdio MCP server, HTTP/1.1 worker, wasm32 C-ABI + ESM wrapper.",
+        "acceptance_gate": "512x512 4-view PNG renders in < 5 ms (< 100 KB valid RFC-1951 PNG); 1,000-episode randomized fuzz harness executes > 10,000 ops with 0 crashes, 0 NaNs, 0 ASan/UBSan findings."
+      },
+      {
+        "phase": 5,
+        "name": "3D Printing DFM Addon (polyforge-fab)",
+        "deliverables": "18 printer profiles, 9 materials, 6 heat-set specs, 9-check DFM engine, 5-slot severity heatmap, 24-pose auto-orient solver, RFC-1951 Deflate slicer .3mf exporter, CLI & opt-in MCP.",
+        "acceptance_gate": "Upside-down T-bracket fails raw DFM check, flips to z0=0 under auto-orient, passes re-check, and exports valid Deflate .3mf passing `zipfile.testzip()` with embedded 256x256 thumbnail."
+      }
+    ]
+  }
+}
